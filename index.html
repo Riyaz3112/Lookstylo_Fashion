@@ -457,17 +457,17 @@
             const [loginMode, setLoginMode] = useState('admin');
             const [authError, setAuthError] = useState('');
             
-            const credentialMigrationKey = 'lookstylo_auth_migration_v1';
+            const credentialMigrationKey = 'lookstylo_auth_migration_v2';
             let savedAuth = parseStorageJson(localStorage.getItem('lookstylo_auth'), null);
             if (localStorage.getItem(credentialMigrationKey) !== 'complete') {
-                localStorage.setItem('lookstylo_auth', JSON.stringify({ id: 'admin', pass: 'admin123' }));
+                localStorage.setItem('lookstylo_auth', JSON.stringify({ id: 'Riyaz', pass: '1276' }));
                 localStorage.setItem(credentialMigrationKey, 'complete');
-                savedAuth = { id: 'admin', pass: 'admin123' };
+                savedAuth = { id: 'Riyaz', pass: '1276' };
             }
             const appAuth = (
                 typeof savedAuth?.id === 'string' &&
                 typeof savedAuth?.pass === 'string'
-            ) ? savedAuth : { id: 'admin', pass: 'admin123' };
+            ) ? savedAuth : { id: 'Riyaz', pass: '1276' };
             const [newAuthId, setNewAuthId] = useState(appAuth.id);
             const [newAuthPass, setNewAuthPass] = useState(appAuth.pass);
             const [newStaffCode, setNewStaffCode] = useState(localStorage.getItem('lookstylo_staff_code') || 'staff');
@@ -2769,10 +2769,12 @@ const stringifyIfNeeded = (value) => {
             const recordedCustomerOrders = savedBills.reduce((orders, bill) => {
                 const phoneKey = normalizePhoneKey(bill.phone);
                 const total = Number(bill.total) || 0;
+                const pending = Number(bill.balance) || 0;
                 if (!phoneKey || total <= 0) return orders;
-                if (!orders[phoneKey]) orders[phoneKey] = { count: 0, total: 0, onlineCount: 0, onlineTotal: 0, onlineBills: [] };
+                if (!orders[phoneKey]) orders[phoneKey] = { count: 0, total: 0, pending: 0, onlineCount: 0, onlineTotal: 0, onlineBills: [] };
                 orders[phoneKey].count += 1;
                 orders[phoneKey].total += total;
+                orders[phoneKey].pending += pending > 0 ? pending : 0;
                 if (isOnlineOrder(bill)) {
                     orders[phoneKey].onlineCount += 1;
                     orders[phoneKey].onlineTotal += total;
@@ -2789,7 +2791,7 @@ const stringifyIfNeeded = (value) => {
                 .map(([phone, customer]) => {
                     const digits = String(phone).replace(/\D/g, '');
                     const displayPhone = digits.length === 12 && digits.startsWith('91') ? `+91 ${digits.slice(2)}` : digits;
-                    const orders = recordedCustomerOrders[normalizePhoneKey(phone)] || { count: 0, total: 0, onlineCount: 0, onlineTotal: 0, onlineBills: [] };
+                    const orders = recordedCustomerOrders[normalizePhoneKey(phone)] || { count: 0, total: 0, pending: 0, onlineCount: 0, onlineTotal: 0, onlineBills: [] };
                     const latestOnlineOrder = [...orders.onlineBills]
                         .sort((first, second) => String(second.date || '').localeCompare(String(first.date || '')))[0] || null;
                     return {
@@ -2803,6 +2805,7 @@ const stringifyIfNeeded = (value) => {
                         addresses: normalizeCustomerAddresses(customer?.addresses, customer?.address || latestOnlineOrder?.address || ''),
                         purchaseCount: orders.count,
                         purchaseTotal: orders.total,
+                        purchasePending: orders.pending,
                         onlineOrderCount: orders.onlineCount,
                         onlineOrderTotal: orders.onlineTotal,
                         lastOnlineOrderDate: latestOnlineOrder?.date || '',
@@ -3103,7 +3106,7 @@ const stringifyIfNeeded = (value) => {
                 const headers = [
                     'Membership ID', 'Customer Name', 'Phone Number', 'Date of Birth', 'Address',
                     'Saved Addresses', 'Loyalty Points', 'Purchases', 'Total Spent (Rs)',
-                    'Online Orders', 'Online Sales (Rs)', 'Latest Online Order Date'
+                    'Total Pending (Rs)', 'Online Orders', 'Online Sales (Rs)', 'Latest Online Order Date'
                 ];
                 const rows = allCustomerDirectory.map(customer => [
                     customer.membershipId,
@@ -3115,6 +3118,7 @@ const stringifyIfNeeded = (value) => {
                     customer.points,
                     customer.purchaseCount,
                     customer.purchaseTotal,
+                    customer.purchasePending,
                     customer.onlineOrderCount,
                     customer.onlineOrderTotal,
                     customer.lastOnlineOrderDate
@@ -4321,7 +4325,15 @@ const stringifyIfNeeded = (value) => {
                                                 <h3 className="text-sm font-black text-slate-800">Filed Purchase Invoices</h3>
                                                 <p className="text-xs text-slate-500 mt-0.5">Purchase records with inventory receipt details.</p>
                                             </div>
-                                            <span className="text-xs font-bold text-slate-500">{purchaseInvoices.length} record(s)</span>
+                                            <div className="flex items-center gap-3">
+                                                <span className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700">
+                                                    Total: ₹{purchaseInvoices.reduce((sum, invoice) => sum + (Number(invoice.totalAmount) || 0), 0).toLocaleString('en-IN')}
+                                                </span>
+                                                <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-700">
+                                                    Total Pending: ₹{purchaseInvoices.reduce((sum, invoice) => sum + (Number(invoice.balanceAmount) > 0 ? Number(invoice.balanceAmount) : 0), 0).toLocaleString('en-IN')}
+                                                </span>
+                                                <span className="text-xs font-bold text-slate-500">{purchaseInvoices.length} record(s)</span>
+                                            </div>
                                         </div>
                                         <div className="overflow-x-auto">
                                             <table className="w-full text-left">
@@ -4540,7 +4552,7 @@ const stringifyIfNeeded = (value) => {
                                 )}
 
                                 <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                                    <table className="w-full min-w-[1500px] text-left border-collapse">
+                                    <table className="w-full min-w-[1600px] text-left border-collapse">
                                         <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
                                             <tr>
                                                 <th className="p-4 font-bold">Membership ID</th>
@@ -4550,6 +4562,7 @@ const stringifyIfNeeded = (value) => {
                                                 <th className="p-4 font-bold min-w-[240px]">Saved Address</th>
                                                 <th className="p-4 font-bold text-right">Purchases</th>
                                                 <th className="p-4 font-bold text-right">Total Spent</th>
+                                                <th className="p-4 font-bold text-right">Total Pending</th>
                                                 <th className="p-4 font-bold text-right">Online Orders</th>
                                                 <th className="p-4 font-bold text-right">Online Sales</th>
                                                 <th className="p-4 font-bold">Online Order History</th>
@@ -4558,7 +4571,7 @@ const stringifyIfNeeded = (value) => {
                                         </thead>
                                         <tbody className="bg-white divide-y divide-slate-100">
                                             {customerDirectory.length === 0 ? (
-                                                <tr><td colSpan="11" className="p-8 text-center text-sm font-medium text-slate-400">{Object.keys(customers).length ? 'No customers match this search.' : 'Customer profiles will appear here when a phone number is saved.'}</td></tr>
+                                                <tr><td colSpan="12" className="p-8 text-center text-sm font-medium text-slate-400">{Object.keys(customers).length ? 'No customers match this search.' : 'Customer profiles will appear here when a phone number is saved.'}</td></tr>
                                             ) : customerDirectory.map(customer => (
                                                 <tr key={customer.phone} className="hover:bg-slate-50">
                                                     <td className="p-4 font-mono text-sm font-bold text-indigo-700">{customer.membershipId}</td>
@@ -4583,6 +4596,7 @@ const stringifyIfNeeded = (value) => {
                                                     </td>
                                                     <td className="p-4 text-right text-sm font-semibold text-slate-700">{customer.purchaseCount}</td>
                                                     <td className="p-4 text-right text-sm font-bold text-slate-900">₹{customer.purchaseTotal.toLocaleString('en-IN')}</td>
+                                                    <td className="p-4 text-right text-sm font-black text-amber-700">₹{customer.purchasePending.toLocaleString('en-IN')}</td>
                                                     <td className="p-4 text-right text-sm font-semibold text-slate-700">{customer.onlineOrderCount}</td>
                                                     <td className="p-4 text-right text-sm font-bold text-indigo-700">₹{customer.onlineOrderTotal.toLocaleString('en-IN')}</td>
                                                     <td className="p-4 text-sm text-slate-700">
@@ -5001,6 +5015,17 @@ const stringifyIfNeeded = (value) => {
                                                     ))
                                                 )}
                                             </tbody>
+                                            {reportBills.length > 0 && (
+                                                <tfoot className="border-t-2 border-slate-300 bg-slate-50 print:bg-white">
+                                                    <tr>
+                                                        <td colSpan="5" className="p-4 text-sm font-black text-slate-800">Period Subtotal</td>
+                                                        <td className="p-4 text-sm font-black text-right text-slate-900">₹ {totalReportSales.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+                                                        <td className="p-4 text-sm font-black text-right text-emerald-700">₹ {(totalReportCash + totalReportGpay + totalReportAdvance).toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+                                                        <td className="p-4 text-sm font-black text-right text-amber-700">₹ {totalReportBalance.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+                                                        <td className="p-4 no-print"></td>
+                                                    </tr>
+                                                </tfoot>
+                                            )}
                                         </table>
                                     </div>
                                 </div>
