@@ -535,7 +535,7 @@
             };
 
             const [activeTab, setActiveTab] = useState('billing'); 
-            const isStaffLogin = loginMode === 'staff';
+            const isStaffLogin = false;
             const [recycleBin, setRecycleBin] = useState(() => parseStorageJson(localStorage.getItem('lookstylo_recycle_bin'), []));
             const archiveDeletedRecords = (type, records) => {
                 const entries = (Array.isArray(records) ? records : [records]).filter(Boolean).map(data => ({
