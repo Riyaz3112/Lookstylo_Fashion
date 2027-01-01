@@ -134,6 +134,25 @@
             }
         };
 
+        const getLocalDateKey = (date = new Date()) => {
+            const year = date.getFullYear();
+            const month = String(date.getMonth() + 1).padStart(2, '0');
+            const day = String(date.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        };
+
+        const formatInvoiceTime = (timestamp) => {
+            if (!timestamp) return '';
+            const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
+            if (Number.isNaN(date.getTime())) return '';
+            return date.toLocaleTimeString('en-IN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true
+            });
+        };
+
         const generateSafeId = () => {
             if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
             return 'id-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now();
@@ -287,10 +306,10 @@
         const TabButton = ({ id, label, activeTab, setActiveTab }) => (
             <button 
                 onClick={() => setActiveTab(id)} 
-                className={`min-w-[90px] px-4 py-3 rounded-full font-semibold text-sm transition-all duration-300 whitespace-nowrap border ${
+                className={`min-w-[72px] px-3 py-2 rounded-xl font-bold text-xs transition-all duration-200 whitespace-nowrap border ${
                     activeTab === id 
-                        ? 'bg-white text-indigo-900 shadow-xl border-white' 
-                        : 'text-slate-300 border-slate-700/20 hover:bg-slate-800 hover:text-white hover:border-slate-400'
+                        ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-950/30 border-indigo-400' 
+                        : 'text-slate-300 border-transparent hover:bg-slate-700/80 hover:text-white'
                 }`}
             >
                 {label}
@@ -438,7 +457,17 @@
             const [loginMode, setLoginMode] = useState('admin');
             const [authError, setAuthError] = useState('');
             
-            const appAuth = JSON.parse(localStorage.getItem('lookstylo_auth') || '{"id":"admin", "pass":"admin123"}');
+            const credentialMigrationKey = 'lookstylo_auth_migration_v1';
+            let savedAuth = parseStorageJson(localStorage.getItem('lookstylo_auth'), null);
+            if (localStorage.getItem(credentialMigrationKey) !== 'complete') {
+                localStorage.setItem('lookstylo_auth', JSON.stringify({ id: 'admin', pass: 'admin123' }));
+                localStorage.setItem(credentialMigrationKey, 'complete');
+                savedAuth = { id: 'admin', pass: 'admin123' };
+            }
+            const appAuth = (
+                typeof savedAuth?.id === 'string' &&
+                typeof savedAuth?.pass === 'string'
+            ) ? savedAuth : { id: 'admin', pass: 'admin123' };
             const [newAuthId, setNewAuthId] = useState(appAuth.id);
             const [newAuthPass, setNewAuthPass] = useState(appAuth.pass);
             const [newStaffCode, setNewStaffCode] = useState(localStorage.getItem('lookstylo_staff_code') || 'staff');
@@ -786,6 +815,7 @@
                             purchasePrice: 0,
                             stock: 10,
                             hsn: val.hsn || '',
+                            gstRate: Number(val.gstRate) || 5,
                             image: ''
                         }));
                         localStorage.setItem('lookstylo_inv_v2', JSON.stringify(migrated));
@@ -804,7 +834,35 @@
             const [isInvModalOpen, setIsInvModalOpen] = useState(false);
             const [invSearch, setInvSearch] = useState('');
             const [invCategoryFilter, setInvCategoryFilter] = useState('All');
-            const [invFormData, setInvFormData] = useState({ id: '', name: '', category: 'General', sku: '', price: '', purchasePrice: '', stock: '', hsn: '', image: '' });
+            const [invFormData, setInvFormData] = useState({ id: '', name: '', category: 'General', sku: '', price: '', purchasePrice: '', stock: '', hsn: '', gstRate: 5, image: '' });
+            const [returnToPurchaseAfterSave, setReturnToPurchaseAfterSave] = useState(false);
+            const [purchaseInvoices, setPurchaseInvoices] = useState(() => parseStorageJson(localStorage.getItem('lookstylo_purchase_invoices'), []));
+            const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
+            const [purchaseForm, setPurchaseForm] = useState({
+                id: '',
+                invoiceNo: '',
+                date: new Date().toISOString().split('T')[0],
+                supplier: '',
+                paymentMode: 'Cash',
+                paidAmount: '',
+                notes: '',
+                image: '',
+                items: [{ inventoryItemId: '', quantity: 1, costPrice: '' }]
+            });
+
+            const generateUniqueInventorySku = (excludeId = '') => {
+                const usedSkus = new Set(
+                    inventory
+                        .filter(item => item.id !== excludeId)
+                        .map(item => String(item.sku || '').trim().toUpperCase())
+                        .filter(Boolean)
+                );
+                let sku;
+                do {
+                    sku = String(Math.floor(100000 + Math.random() * 900000));
+                } while (usedSkus.has(sku));
+                return sku;
+            };
 
             const handleAddCategory = () => {
                 const newCat = window.prompt("Enter new category name:");
@@ -826,9 +884,17 @@
                 if (item) {
                     setInvFormData({ ...item });
                 } else {
-                    setInvFormData({ id: '', name: '', category: invCategories[0] || 'General', sku: Math.floor(100000 + Math.random() * 900000).toString(), price: '', purchasePrice: '', stock: 0, hsn: '', image: '' });
+                    setInvFormData({ id: '', name: '', category: invCategories[0] || 'General', sku: generateUniqueInventorySku(), price: '', purchasePrice: '', stock: 0, hsn: '', gstRate: 5, image: '' });
                 }
                 setIsInvModalOpen(true);
+            };
+
+            const closeInvModal = () => {
+                setIsInvModalOpen(false);
+                if (returnToPurchaseAfterSave) {
+                    setReturnToPurchaseAfterSave(false);
+                    setIsPurchaseModalOpen(true);
+                }
             };
 
             const handleInvImageUpload = async (e) => {
@@ -841,14 +907,23 @@
 
             const saveInventoryItem = () => {
                 if (!invFormData.name.trim() || !invFormData.price) return showNotification("Please provide Name and Selling Price.");
-                
+
+                const enteredSku = String(invFormData.sku || '').trim();
+                if (!enteredSku) return showNotification("Please provide a SKU / Barcode.");
+                const duplicateSku = inventory.some(item =>
+                    item.id !== invFormData.id &&
+                    String(item.sku || '').trim().toUpperCase() === enteredSku.toUpperCase()
+                );
+                if (duplicateSku) return showNotification("This SKU / Barcode already exists. Please use a different number.");
+
                 const updatedItem = {
                     ...invFormData,
                     name: invFormData.name.trim().toUpperCase(),
-                    sku: invFormData.sku.trim() || Math.floor(100000 + Math.random() * 900000).toString(),
+                    sku: enteredSku,
                     price: Number(invFormData.price) || 0,
                     purchasePrice: Number(invFormData.purchasePrice) || 0,
                     stock: Number(invFormData.stock) || 0,
+                    gstRate: Math.min(100, Math.max(0, Number(invFormData.gstRate) || 0)),
                     id: invFormData.id || generateSafeId()
                 };
 
@@ -864,6 +939,18 @@
                     setInventory(newList);
                     setIsInvModalOpen(false);
                     showNotification(invFormData.id ? "Item Updated Successfully!" : "New Item Added to Inventory!");
+                    if (returnToPurchaseAfterSave) {
+                        setPurchaseForm(prev => ({
+                            ...prev,
+                            items: prev.items.map((line, index) =>
+                                index === 0 && !line.inventoryItemId
+                                    ? { ...line, inventoryItemId: updatedItem.id, costPrice: updatedItem.purchasePrice || '' }
+                                    : line
+                            )
+                        }));
+                        setReturnToPurchaseAfterSave(false);
+                        setIsPurchaseModalOpen(true);
+                    }
                 } catch (e) {
                     showNotification("⚠️ Storage Full! Clear some old images or data to add more.");
                 }
@@ -886,6 +973,131 @@
                 }
             };
 
+            const openPurchaseModal = () => {
+                setPurchaseForm({
+                    id: '',
+                    invoiceNo: '',
+                    date: new Date().toISOString().split('T')[0],
+                    supplier: '',
+                    paymentMode: 'Cash',
+                    paidAmount: '',
+                    notes: '',
+                    image: '',
+                    items: [{ inventoryItemId: '', quantity: 1, costPrice: '' }]
+                });
+                setIsPurchaseModalOpen(true);
+            };
+
+            const updatePurchaseLine = (index, field, value) => {
+                setPurchaseForm(prev => ({
+                    ...prev,
+                    items: prev.items.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item)
+                }));
+            };
+
+            const addPurchaseLine = () => {
+                setPurchaseForm(prev => ({
+                    ...prev,
+                    items: [...prev.items, { inventoryItemId: '', quantity: 1, costPrice: '' }]
+                }));
+            };
+
+            const removePurchaseLine = (index) => {
+                setPurchaseForm(prev => ({
+                    ...prev,
+                    items: prev.items.length === 1 ? prev.items : prev.items.filter((_, itemIndex) => itemIndex !== index)
+                }));
+            };
+
+            const handlePurchaseImageUpload = async (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const compressedImg = await compressImage(file, 1200, 0.75);
+                setPurchaseForm(prev => ({ ...prev, image: compressedImg }));
+            };
+
+            const savePurchaseInvoice = () => {
+                if (!purchaseForm.supplier.trim()) return showNotification("Please enter supplier name.");
+                if (!purchaseForm.invoiceNo.trim()) return showNotification("Please enter purchase invoice number.");
+
+                const validItems = purchaseForm.items.filter(line =>
+                    line.inventoryItemId && Number(line.quantity) > 0 && Number(line.costPrice) >= 0
+                );
+                if (!validItems.length) return showNotification("Add at least one product with quantity and cost price.");
+
+                const lines = validItems.map(line => {
+                    const product = inventory.find(item => item.id === line.inventoryItemId);
+                    return {
+                        inventoryItemId: line.inventoryItemId,
+                        sku: product?.sku || '',
+                        name: product?.name || '',
+                        quantity: Number(line.quantity),
+                        costPrice: Number(line.costPrice) || 0
+                    };
+                });
+                const totalAmount = lines.reduce((sum, line) => sum + (line.quantity * line.costPrice), 0);
+                const paidAmount = Math.min(totalAmount, Math.max(0, Number(purchaseForm.paidAmount) || 0));
+
+                const invoice = {
+                    id: purchaseForm.id || generateSafeId(),
+                    invoiceNo: purchaseForm.invoiceNo.trim().toUpperCase(),
+                    date: purchaseForm.date,
+                    supplier: purchaseForm.supplier.trim().toUpperCase(),
+                    paymentMode: purchaseForm.paymentMode,
+                    paidAmount,
+                    totalAmount,
+                    balanceAmount: totalAmount - paidAmount,
+                    notes: purchaseForm.notes.trim(),
+                    image: purchaseForm.image,
+                    items: lines,
+                    createdAt: new Date().toISOString()
+                };
+
+                const updatedInventory = inventory.map(item => {
+                    const matchingLines = lines.filter(line => line.inventoryItemId === item.id);
+                    if (!matchingLines.length) return item;
+                    const receivedQuantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+                    const latestCost = matchingLines[matchingLines.length - 1].costPrice;
+                    return {
+                        ...item,
+                        stock: (Number(item.stock) || 0) + receivedQuantity,
+                        purchasePrice: latestCost
+                    };
+                });
+
+                const existingIndex = purchaseInvoices.findIndex(record => record.id === invoice.id);
+                const updatedInvoices = existingIndex >= 0
+                    ? purchaseInvoices.map(record => record.id === invoice.id ? invoice : record)
+                    : [invoice, ...purchaseInvoices];
+
+                try {
+                    localStorage.setItem('lookstylo_inv_v2', JSON.stringify(updatedInventory));
+                    localStorage.setItem('lookstylo_purchase_invoices', JSON.stringify(updatedInvoices));
+                    setInventory(updatedInventory);
+                    setPurchaseInvoices(updatedInvoices);
+                    setIsPurchaseModalOpen(false);
+                    showNotification(`Purchase invoice filed. ${lines.reduce((sum, line) => sum + line.quantity, 0)} units added to inventory.`);
+                } catch (e) {
+                    showNotification("Storage Full! Could not file this purchase invoice.");
+                }
+            };
+
+            const deletePurchaseInvoice = (invoice) => {
+                if (!window.confirm(`Delete purchase invoice ${invoice.invoiceNo}? Its received stock will be reversed.`)) return;
+
+                const updatedInventory = inventory.map(item => {
+                    const line = invoice.items.find(entry => entry.inventoryItemId === item.id);
+                    if (!line) return item;
+                    return { ...item, stock: Math.max(0, (Number(item.stock) || 0) - (Number(line.quantity) || 0)) };
+                });
+                const updatedInvoices = purchaseInvoices.filter(record => record.id !== invoice.id);
+                localStorage.setItem('lookstylo_inv_v2', JSON.stringify(updatedInventory));
+                localStorage.setItem('lookstylo_purchase_invoices', JSON.stringify(updatedInvoices));
+                setInventory(updatedInventory);
+                setPurchaseInvoices(updatedInvoices);
+                showNotification("Purchase invoice deleted and stock reversed.");
+            };
+
             const filteredInventory = inventory.filter(item => {
                 const matchesSearch = item.name.includes(invSearch.toUpperCase()) || item.sku.includes(invSearch);
                 const matchesCat = invCategoryFilter === 'All' || item.category === invCategoryFilter;
@@ -893,7 +1105,12 @@
             });
 
 
-            const todayStr = new Date().toISOString().split('T')[0];
+            const [currentTime, setCurrentTime] = useState(() => new Date());
+            useEffect(() => {
+                const clockTimer = setInterval(() => setCurrentTime(new Date()), 1000);
+                return () => clearInterval(clockTimer);
+            }, []);
+            const todayStr = getLocalDateKey(currentTime);
             const [expenses, setExpenses] = useState(() => JSON.parse(localStorage.getItem('shopExpenses') || '[]'));
             const [expDate, setExpDate] = useState(todayStr);
             const [expDesc, setExpDesc] = useState('');
@@ -923,21 +1140,11 @@
 
             const [savedBills, setSavedBills] = useState(() => {
                 const existing = parseStorageJson(localStorage.getItem('savedBills'), null);
-                if (Array.isArray(existing) && existing.length > 0) return existing;
-                const initialBills = [];
-                for (let i = 1; i <= 19; i++) {
-                    initialBills.push({
-                        id: `LSF-APR-${String(i).padStart(3, '0')}`, date: '2026-04-01', type: 'Standard',
-                        customer: 'Pending Edit', phone: '', address: '', delivery: 'Store Walk-in',
-                        courier: 'Professional Courier', tracking: '', discount: 0, promoCode: 'NO CODE',
-                        items: [{ id: generateSafeId(), particular: 'PENDING BILL UPDATE', hsn: '', qty: 1, rate: 0 }],
-                        total: 0, cash: 0, gpay: 0, advance: 0, balance: 0, description: ''
-                    });
+                if (Array.isArray(existing)) {
+                    return existing;
                 }
-                localStorage.setItem('savedBills', JSON.stringify(initialBills));
-                const counters = JSON.parse(localStorage.getItem('invoiceCounters') || '{}');
-                counters['APR-2026'] = 20; localStorage.setItem('invoiceCounters', JSON.stringify(counters));
-                return initialBills;
+                localStorage.setItem('savedBills', JSON.stringify([]));
+                return [];
             });
 
             const getNextInvoiceId = (dateStr) => {
@@ -968,7 +1175,20 @@
             const [billPhone, setBillPhone] = useState(lDraft.billPhone || '');
 
             const [billDate, setBillDate] = useState(bDraft.billDate || todayStr);
-            const [billInvoice, setBillInvoice] = useState(bDraft.billInvoice || getNextInvoiceId(bDraft.billDate || todayStr));
+            const [followCurrentDate, setFollowCurrentDate] = useState(true);
+            const [lastDraftSavedAt, setLastDraftSavedAt] = useState(null);
+            const draftHasInvoiceContent = (
+                (bDraft.billItems || []).some(item => String(item.particular || '').trim() && Number(item.qty) > 0) ||
+                Number(bDraft.paidGpay) > 0 ||
+                Number(bDraft.paidCash) > 0 ||
+                Number(bDraft.advancePayment) > 0
+            );
+            const draftMatchesCurrentDate = String(bDraft.billDate || '') === todayStr;
+            const [billInvoice, setBillInvoice] = useState(
+                draftMatchesCurrentDate && draftHasInvoiceContent
+                    ? (bDraft.billInvoice || getNextInvoiceId(todayStr))
+                    : getNextInvoiceId(todayStr)
+            );
             const [billType, setBillType] = useState(bDraft.billType || 'Standard'); 
             const [billCustomerName, setBillCustomerName] = useState(bDraft.billCustomerName || '');
             const [billCustomerDob, setBillCustomerDob] = useState(bDraft.billCustomerDob || '');
@@ -1177,7 +1397,6 @@
                         } catch (error) {
                             console.error('Unable to refresh loyalty points after customer validation.', error);
                         }
-                        console.log('Migrated customers to normalized phone keys');
                     }
                 } catch (error) {
                     console.error('Customer profile validation failed:', error);
@@ -1292,7 +1511,9 @@
                 const totalPaidAndAdvance = Number(paidCash) + Number(paidGpay) + Number(advancePayment);
                 const customerMembershipId = customers[normalizePhoneKey(billCustomerPhone)]?.membershipId;
                 
-                let msg = `🎉 Thank you for shopping with LookStylo Fashion!\n\nWe truly appreciate your support. ❤️\n\n*Your e-Bill Summary:*\nInvoice: ${billInvoice}\nDate: ${billDate.split('-').reverse().join('-')}\n${customerMembershipId ? `Membership ID: ${customerMembershipId}\n` : ''}Total Amount: ₹ ${grandTotal}\nPaid Amount: ₹ ${totalPaidAndAdvance}\nPending Balance: ₹ ${balanceAmount}\n\n`;
+                const savedInvoiceForMessage = savedBills.find(bill => bill.id === billInvoice);
+                const invoiceTimeForMessage = formatInvoiceTime(savedInvoiceForMessage?.createdAt || new Date());
+                let msg = `🎉 Thank you for shopping with LookStylo Fashion!\n\nWe truly appreciate your support. ❤️\n\n*Your e-Bill Summary:*\nInvoice: ${billInvoice}\nDate: ${billDate.split('-').reverse().join('-')}\nTime: ${invoiceTimeForMessage}\n${customerMembershipId ? `Membership ID: ${customerMembershipId}\n` : ''}Total Amount: ₹ ${grandTotal}\nPaid Amount: ₹ ${totalPaidAndAdvance}\nPending Balance: ₹ ${balanceAmount}\n\n`;
                 
                 if (balanceAmount > 0) {
                     const qrData = `upi://pay?pa=9360232991@okbizaxis&pn=LOOKSTYLO FASHION&am=${balanceAmount}&cu=INR`;
@@ -1324,7 +1545,9 @@
                     const margin = 8;
                     const right = pageWidth - margin;
                     let y = 12;
+                    const existingBillForInvoice = savedBills.find(bill => bill.id === billInvoice);
                     const dateText = billDate ? billDate.split('-').reverse().join('-') : '';
+                    const timeText = formatInvoiceTime(existingBillForInvoice?.createdAt || new Date());
                     const writePdfParagraph = (text, x, width, fontSize = 8, fontStyle = 'normal') => {
                         pdf.setFont('helvetica', fontStyle);
                         pdf.setFontSize(fontSize);
@@ -1364,7 +1587,8 @@
                     pdf.setFont('helvetica', 'normal');
                     pdf.text(String(billInvoice), right, y + 5, { align: 'right' });
                     pdf.text(`Date: ${dateText}`, right, y + 10, { align: 'right' });
-                    y += 18;
+                    pdf.text(`Time: ${timeText}`, right, y + 15, { align: 'right' });
+                    y += 23;
                     pdf.setDrawColor(160, 160, 160);
                     pdf.line(margin, y, right, y);
                     y += 7;
@@ -1552,6 +1776,12 @@
             };
 
             const deleteBill = (id) => {
+                const enteredPassword = window.prompt("Enter password to delete this bill:");
+                if (enteredPassword === null) return;
+                if (enteredPassword !== '7511') {
+                    showNotification("Incorrect password. Bill was not deleted.");
+                    return;
+                }
                 if(window.confirm("Are you sure you want to delete this bill?")) {
                     const deletedBill = savedBills.find(bill => bill.id === id);
                     if (deletedBill?.stockDeductionItems?.length) {
@@ -1604,7 +1834,14 @@
             useEffect(() => {
                 const draft = { billDate, billInvoice, billType, billCustomerName, billCustomerDob, billCustomerPhone, billCustomerAddress, billDelivery, billCourier, billTracking, billDiscount, billPromoCode, billItems, paidGpay, paidCash, paymentMode, paidCashBreakdown, advancePayment, billDescription, redeem1000 };
                 localStorage.setItem('billingDraft', JSON.stringify(draft));
+                setLastDraftSavedAt(new Date());
             }, [billDate, billInvoice, billType, billCustomerName, billCustomerDob, billCustomerPhone, billCustomerAddress, billDelivery, billCourier, billTracking, billDiscount, billPromoCode, billItems, paidGpay, paidCash, paymentMode, paidCashBreakdown, advancePayment, billDescription, redeem1000]);
+
+            useEffect(() => {
+                if (followCurrentDate && !isEditingRef.current) {
+                    setBillDate(todayStr);
+                }
+            }, [todayStr]);
 
             useEffect(() => {
                 const phoneKey = normalizePhoneKey(billCustomerPhone);
@@ -2193,6 +2430,8 @@
                     items: billItems, total: grandTotal, cash: Number(paidCash) || 0, gpay: Number(paidGpay) || 0,
                     advance: Number(advancePayment) || 0, balance: balanceAmount, description: billDescription,
                     billToName: billName || '', redeemed: redeem1000 || false,
+                    createdAt: existingBill?.createdAt || new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
                     stockProcessed: existingBill?.stockProcessed || false,
                     stockDeductionItems: existingBill?.stockDeductionItems || [],
                     deliveryStatus: billDelivery === 'Courier' ? existingBill?.deliveryStatus || 'Order placed' : '',
@@ -2321,7 +2560,8 @@
                 setBillDescription(''); setRedeem1000(false); setAvailablePoints(0);
                 setBillItems([{ id: generateSafeId(), particular: '', hsn: '', qty: 1, rate: 0 }]); 
                 
-                const today = new Date().toISOString().split('T')[0];
+                const today = getLocalDateKey();
+                setFollowCurrentDate(true);
                 setBillDate(today);
                 const nextId = getNextInvoiceId(today);
                 setBillInvoice(nextId); setOrderId(nextId);
@@ -2376,6 +2616,7 @@ const stringifyIfNeeded = (value) => {
                                 updated.rate = foundItem.price;
                                 updated.discountPercent = '';
                                 if (foundItem.hsn) updated.hsn = foundItem.hsn;
+                                updated.gstRate = Number(foundItem.gstRate) || 5;
                                 updated.inventoryItemId = foundItem.id;
                                 updated.inventorySku = foundItem.sku;
                             } else {
@@ -2580,6 +2821,7 @@ const stringifyIfNeeded = (value) => {
             const [reportEndDate, setReportEndDate] = useState(todayStr);
             const [reportMonth, setReportMonth] = useState(currentMonthStr);
             const [reportYear, setReportYear] = useState(currentYearStr);
+            const [gstMonth, setGstMonth] = useState(currentMonthStr);
             const [reportFilter, setReportFilter] = useState('All'); 
             const effectiveReportType = isStaffLogin ? 'daily' : reportType;
             const effectiveReportDate = isStaffLogin ? todayStr : reportDate;
@@ -2618,6 +2860,117 @@ const stringifyIfNeeded = (value) => {
             const totalReportGpay = reportBills.reduce((acc, b) => acc + (Number(b.gpay) || 0), 0);
             const totalReportAdvance = reportBills.reduce((acc, b) => acc + (b.advance || 0), 0);
             const totalReportBalance = reportBills.reduce((acc, b) => acc + (b.balance || 0), 0);
+
+            const gstMonthBills = savedBills.filter(bill =>
+                bill.date?.startsWith(gstMonth) &&
+                bill.customer !== 'Pending Edit'
+            );
+            const gstAvailableMonths = [...new Set(
+                savedBills
+                    .map(bill => String(bill.date || '').slice(0, 7))
+                    .filter(month => /^\d{4}-\d{2}$/.test(month) && !month.startsWith('2026-'))
+            )].sort().reverse();
+            if (!gstAvailableMonths.includes(gstMonth)) gstAvailableMonths.unshift(gstMonth);
+
+            const gstMonthlyOverview = gstAvailableMonths.map(month => {
+                const monthBills = savedBills.filter(bill =>
+                    bill.date?.startsWith(month) &&
+                    bill.customer !== 'Pending Edit'
+                );
+                let taxableValue = 0;
+                let gstAmount = 0;
+                let quantity = 0;
+                monthBills.forEach(bill => {
+                    const billDiscountPercent = Math.min(100, Math.max(0, Number(bill.discount) || 0));
+                    (bill.items || []).forEach(line => {
+                        const qty = Math.max(0, Number(line.qty) || 0);
+                        const originalRate = Number(line.rate) || 0;
+                        const itemDiscountPercent = Math.min(100, Math.max(0, Number(line.discountPercent) || 0));
+                        const inventoryItem = line.inventoryItemId
+                            ? inventory.find(item => item.id === line.inventoryItemId)
+                            : null;
+                        const gstRate = Number(line.gstRate ?? inventoryItem?.gstRate ?? 5);
+                        const safeGstRate = Number.isFinite(gstRate) ? Math.min(100, Math.max(0, gstRate)) : 5;
+                        const lineValue = qty * originalRate *
+                            (1 - itemDiscountPercent / 100) *
+                            (1 - billDiscountPercent / 100);
+                        taxableValue += lineValue;
+                        gstAmount += lineValue * safeGstRate / 100;
+                        quantity += qty;
+                    });
+                });
+                const [year, monthNumber] = month.split('-').map(Number);
+                return {
+                    month,
+                    label: year && monthNumber
+                        ? new Date(year, monthNumber - 1, 1).toLocaleString('en-IN', { month: 'short', year: 'numeric' })
+                        : month,
+                    invoiceCount: monthBills.length,
+                    quantity,
+                    taxableValue,
+                    gstAmount
+                };
+            }).sort((first, second) => second.month.localeCompare(first.month));
+
+            const gstHsnSummaryMap = new Map();
+            gstMonthBills.forEach(bill => {
+                const billDiscountPercent = Math.min(100, Math.max(0, Number(bill.discount) || 0));
+                (bill.items || []).forEach(line => {
+                    const qty = Math.max(0, Number(line.qty) || 0);
+                    const originalRate = Number(line.rate) || 0;
+                    const itemDiscountPercent = Math.min(100, Math.max(0, Number(line.discountPercent) || 0));
+                    const inventoryItem = line.inventoryItemId
+                        ? inventory.find(item => item.id === line.inventoryItemId)
+                        : inventory.find(item =>
+                            String(item.sku || '').trim().toUpperCase() === String(line.inventorySku || '').trim().toUpperCase()
+                        );
+                    const hsn = String(line.hsn || inventoryItem?.hsn || 'UNMAPPED').trim() || 'UNMAPPED';
+                    const gstRate = Number(line.gstRate ?? inventoryItem?.gstRate ?? 5);
+                    const safeGstRate = Number.isFinite(gstRate) ? Math.min(100, Math.max(0, gstRate)) : 5;
+                    const netLineValue = qty * originalRate *
+                        (1 - itemDiscountPercent / 100) *
+                        (1 - billDiscountPercent / 100);
+                    if (qty <= 0 || netLineValue <= 0) return;
+                    const key = `${hsn}|${safeGstRate}`;
+                    const existing = gstHsnSummaryMap.get(key) || {
+                        hsn,
+                        gstRate: safeGstRate,
+                        quantity: 0,
+                        taxableValue: 0,
+                        productNames: new Set()
+                    };
+                    existing.quantity += qty;
+                    existing.taxableValue += netLineValue;
+                    if (line.particular) existing.productNames.add(String(line.particular).trim());
+                    gstHsnSummaryMap.set(key, existing);
+                });
+            });
+            const gstHsnSummary = [...gstHsnSummaryMap.values()]
+                .map(entry => ({
+                    ...entry,
+                    gstAmount: entry.taxableValue * entry.gstRate / 100,
+                    cgstAmount: entry.taxableValue * entry.gstRate / 200,
+                    sgstAmount: entry.taxableValue * entry.gstRate / 200
+                }))
+                .sort((first, second) => second.taxableValue - first.taxableValue);
+            const gst3bSummaryMap = new Map();
+            gstHsnSummary.forEach(entry => {
+                const current = gst3bSummaryMap.get(entry.gstRate) || {
+                    gstRate: entry.gstRate,
+                    taxableValue: 0,
+                    gstAmount: 0
+                };
+                current.taxableValue += entry.taxableValue;
+                current.gstAmount += entry.gstAmount;
+                gst3bSummaryMap.set(entry.gstRate, current);
+            });
+            const gst3bSummary = [...gst3bSummaryMap.values()].sort((first, second) => first.gstRate - second.gstRate);
+            const gstTotalTaxableValue = gstHsnSummary.reduce((total, entry) => total + entry.taxableValue, 0);
+            const gstTotalTax = gstHsnSummary.reduce((total, entry) => total + entry.gstAmount, 0);
+            const [gstYear, gstMonthNumber] = gstMonth.split('-').map(Number);
+            const gstMonthLabel = gstYear && gstMonthNumber
+                ? new Date(gstYear, gstMonthNumber - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+                : gstMonth;
             
             let periodLabel = '';
             if (effectiveReportType === 'daily') { periodLabel = new Date(effectiveReportDate).toLocaleDateString('en-GB'); } 
@@ -2809,6 +3162,68 @@ const stringifyIfNeeded = (value) => {
                 showNotification("Exported to Excel/CSV successfully!");
             };
 
+            const downloadCsvFile = (filename, headers, rows) => {
+                const csvCell = value => {
+                    const text = String(value ?? '');
+                    const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+                    return `"${safeText.replace(/"/g, '""')}"`;
+                };
+                const csvContent = '\uFEFF' + [headers, ...rows]
+                    .map(row => row.map(csvCell).join(','))
+                    .join('\r\n');
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            };
+
+            const exportGstr1Csv = () => {
+                if (gstHsnSummary.length === 0) {
+                    showNotification("No HSN sales found for this period!");
+                    return;
+                }
+                downloadCsvFile(
+                    `GSTR1_HSN_${gstMonthLabel.replace(/[^A-Za-z0-9]+/g, '_')}.csv`,
+                    ['HSN Code', 'Description', 'GST Rate (%)', 'Total Quantity', 'Taxable Value (Rs)', 'Integrated Tax (Rs)', 'Central Tax (Rs)', 'State/UT Tax (Rs)'],
+                    gstHsnSummary.map(entry => [
+                        entry.hsn,
+                        [...entry.productNames].join(' / '),
+                        entry.gstRate,
+                        entry.quantity,
+                        entry.taxableValue.toFixed(2),
+                        '0.00',
+                        entry.cgstAmount.toFixed(2),
+                        entry.sgstAmount.toFixed(2)
+                    ])
+                );
+                showNotification("GSTR-1 HSN summary exported!");
+            };
+
+            const exportGstr3bCsv = () => {
+                if (gst3bSummary.length === 0) {
+                    showNotification("No outward taxable supplies found for this period!");
+                    return;
+                }
+                downloadCsvFile(
+                    `GSTR3B_Outward_Supplies_${gstMonthLabel.replace(/[^A-Za-z0-9]+/g, '_')}.csv`,
+                    ['Nature of Supply', 'GST Rate (%)', 'Taxable Value (Rs)', 'CGST (Rs)', 'SGST/UTGST (Rs)', 'IGST (Rs)'],
+                    gst3bSummary.map(entry => [
+                        'Outward taxable supplies (other than zero rated)',
+                        entry.gstRate,
+                        entry.taxableValue.toFixed(2),
+                        (entry.taxableValue * entry.gstRate / 200).toFixed(2),
+                        (entry.taxableValue * entry.gstRate / 200).toFixed(2),
+                        '0.00'
+                    ])
+                );
+                showNotification("GSTR-3B outward supply summary exported!");
+            };
+
             const renderBillContent = (copyLabel) => {
                 const normalizedCourier = billCourier && billCourier.toLowerCase() !== 'other' ? billCourier : 'Courier Delivery';
                 let deliveryText = 'Store Walk-in';
@@ -2840,6 +3255,9 @@ const stringifyIfNeeded = (value) => {
                                 <p className="uppercase tracking-[0.25em] text-[9px] font-bold text-gray-700">INVOICE</p>
                                 <p className="text-[0.95rem] font-black text-gray-900 mt-1">{billInvoice}</p>
                                 <p className="text-[9px] text-gray-700 mt-1">Date: {billDate ? billDate.split('-').reverse().join('-') : ''}</p>
+                                <p className="text-[9px] text-gray-700 mt-0.5">
+                                    Time: {formatInvoiceTime(savedBills.find(bill => bill.id === billInvoice)?.createdAt || currentTime)}
+                                </p>
                             </div>
                         </div>
 
@@ -3294,76 +3712,78 @@ const stringifyIfNeeded = (value) => {
                         </div>
                     )}
 
-                    <nav className="bg-[#0f172a] text-white p-4 shadow-lg sticky top-0 z-50 no-print border-b border-slate-800">
-                        <div className="max-w-[1400px] mx-auto flex flex-col xl:flex-row justify-between items-center gap-6">
-                            <div className="flex items-center justify-between w-full xl:w-auto">
-                                <div className="flex items-center gap-3">
-                                    <div className="bg-white/95 p-2 rounded-2xl shadow-sm border border-slate-200">
-                                        {logoUrl ? <img src={logoUrl} alt="Logo" className="h-8 w-8 object-contain rounded-xl" /> : <StoreLogo className="w-8 h-8 text-slate-900" />}
+                    <nav className="sticky top-0 z-50 no-print border-b border-slate-800/90 bg-[#0f172a] text-white shadow-lg">
+                        <div className="mx-auto max-w-[1400px] px-4 py-2">
+                            <div className="flex h-12 items-center justify-between gap-4">
+                                <div className="flex min-w-0 items-center gap-3">
+                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white shadow-md">
+                                        {logoUrl ? <img src={logoUrl} alt="Logo" className="h-8 w-8 object-contain rounded-lg" /> : <StoreLogo className="w-7 h-7 text-slate-900" />}
                                     </div>
-                                    <div>
-                                        <div className="text-sm font-semibold uppercase tracking-[0.35em] text-slate-300">LOOKSTYLO</div>
-                                        <h1 className="text-xl font-black tracking-widest uppercase text-white">FASHION</h1>
+                                    <div className="min-w-0">
+                                        <div className="text-[9px] font-black uppercase tracking-[0.32em] text-indigo-300">LOOKSTYLO</div>
+                                        <h1 className="truncate text-base font-black uppercase tracking-[0.12em] text-white">Fashion</h1>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2 xl:hidden">
-                                    <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-2 rounded-2xl transition-colors border border-white/10 flex items-center gap-2">
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
+
+                                <div className="flex items-center gap-2">
+                                    <div className="hidden sm:flex min-w-[150px] flex-col items-end rounded-xl border border-slate-700/70 bg-slate-800/70 px-3 py-1.5">
+                                        <div className="text-xs font-black tabular-nums text-white">
+                                            {currentTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                        </div>
+                                        <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                                            {currentTime.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                        </div>
+                                    </div>
+                                    {installPrompt && (
+                                        <button onClick={handleInstallApp} className="hidden md:flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-indigo-500">
+                                            <Icons.Download className="h-4 w-4" /> Install
+                                        </button>
+                                    )}
+                                    <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="xl:hidden rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-bold text-white">
                                         Menu
                                     </button>
-                                    <button onClick={() => setIsAppLocked(true)} className="bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-2 rounded-2xl transition-colors border border-white/10 flex items-center gap-2">
+                                    <button onClick={() => setIsAppLocked(true)} className="xl:hidden rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-bold text-white">
+                                        Lock
+                                    </button>
+                                    <button onClick={() => setIsAppLocked(true)} className="hidden xl:flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-slate-700">
                                         <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
                                         Lock
                                     </button>
                                 </div>
                             </div>
+
                             {mobileMenuOpen && (
-                                <div className="xl:hidden bg-slate-900 text-white border-t border-slate-800 w-full">
-                                    <div className="max-w-[1400px] mx-auto p-4">
-                                        <div className="flex flex-col gap-2" onClick={() => setMobileMenuOpen(false)}>
-                                            <TabButton id="billing" label="Billing" activeTab={activeTab} setActiveTab={setActiveTab} />
-                                            {!isStaffLogin && <TabButton id="inventory" label="Inventory" activeTab={activeTab} setActiveTab={setActiveTab} />}
-                                            {!isStaffLogin && <TabButton id="expenses" label="Expenses" activeTab={activeTab} setActiveTab={setActiveTab} />}
-                                            {!isStaffLogin && <TabButton id="customers" label="Customers" activeTab={activeTab} setActiveTab={setActiveTab} />}
-                                            <TabButton id="reports" label="Reports" activeTab={activeTab} setActiveTab={setActiveTab} />
-                                            <TabButton id="generator" label="Labels" activeTab={activeTab} setActiveTab={setActiveTab} />
-                                            <a href="barcode.html" className="min-w-[90px] px-4 py-3 rounded-full font-semibold text-sm whitespace-nowrap border text-slate-300 border-slate-700/20 hover:bg-slate-800 hover:text-white hover:border-slate-400">Barcode</a>
-                                            <TabButton id="scanner" label="Scanner" activeTab={activeTab} setActiveTab={setActiveTab} />
-                                            <TabButton id="calculator" label="Calculator" activeTab={activeTab} setActiveTab={setActiveTab} />
-                                            {!isStaffLogin && <TabButton id="settings" label="Settings" activeTab={activeTab} setActiveTab={setActiveTab} />}
-                                            {!isStaffLogin && <TabButton id="recycleBin" label={`Recycle Bin (${recycleBin.length})`} activeTab={activeTab} setActiveTab={setActiveTab} />}
-                                        </div>
+                                <div className="mt-3 rounded-2xl border border-slate-700 bg-slate-900 p-2 xl:hidden">
+                                    <div className="grid grid-cols-2 gap-1" onClick={() => setMobileMenuOpen(false)}>
+                                        <TabButton id="billing" label="Billing" activeTab={activeTab} setActiveTab={setActiveTab} />
+                                        {!isStaffLogin && <TabButton id="inventory" label="Inventory" activeTab={activeTab} setActiveTab={setActiveTab} />}
+                                        {!isStaffLogin && <TabButton id="expenses" label="Expenses" activeTab={activeTab} setActiveTab={setActiveTab} />}
+                                        {!isStaffLogin && <TabButton id="customers" label="Customers" activeTab={activeTab} setActiveTab={setActiveTab} />}
+                                        <TabButton id="reports" label="Reports" activeTab={activeTab} setActiveTab={setActiveTab} />
+                                        <TabButton id="generator" label="Labels" activeTab={activeTab} setActiveTab={setActiveTab} />
+                                        <a href="barcode.html" className="min-w-[76px] rounded-xl border border-transparent px-3 py-2.5 text-center text-xs font-bold whitespace-nowrap text-slate-300 hover:bg-slate-700/80 hover:text-white">Barcode</a>
+                                        <TabButton id="scanner" label="Scanner" activeTab={activeTab} setActiveTab={setActiveTab} />
+                                        <TabButton id="calculator" label="Calculator" activeTab={activeTab} setActiveTab={setActiveTab} />
+                                        {!isStaffLogin && <TabButton id="settings" label="Settings" activeTab={activeTab} setActiveTab={setActiveTab} />}
+                                        {!isStaffLogin && <TabButton id="recycleBin" label={`Recycle Bin (${recycleBin.length})`} activeTab={activeTab} setActiveTab={setActiveTab} />}
                                     </div>
                                 </div>
                             )}
-                            
-                            <div className="flex w-full xl:w-auto overflow-x-auto pb-2 xl:pb-0 hide-scroll">
-                                <div className="flex bg-slate-800/50 p-1.5 rounded-2xl border border-slate-700/50 w-max mx-auto gap-1">
+
+                            <div className="mt-1.5 hidden overflow-x-auto xl:block hide-scroll">
+                                <div className="flex min-w-max items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/70 p-1">
                                     <TabButton id="billing" label="Billing" activeTab={activeTab} setActiveTab={setActiveTab} />
                                     {!isStaffLogin && <TabButton id="inventory" label="Inventory" activeTab={activeTab} setActiveTab={setActiveTab} />}
                                     {!isStaffLogin && <TabButton id="expenses" label="Expenses" activeTab={activeTab} setActiveTab={setActiveTab} />}
                                     {!isStaffLogin && <TabButton id="customers" label="Customers" activeTab={activeTab} setActiveTab={setActiveTab} />}
                                     <TabButton id="reports" label="Reports" activeTab={activeTab} setActiveTab={setActiveTab} />
                                     <TabButton id="generator" label="Labels" activeTab={activeTab} setActiveTab={setActiveTab} />
-                                    <a href="barcode.html" className="min-w-[90px] px-4 py-3 rounded-full font-semibold text-sm whitespace-nowrap border text-slate-300 border-slate-700/20 hover:bg-slate-800 hover:text-white hover:border-slate-400">Barcode</a>
+                                    <a href="barcode.html" className="min-w-[76px] rounded-xl border border-transparent px-3 py-2.5 text-center text-xs font-bold whitespace-nowrap text-slate-300 hover:bg-slate-700/80 hover:text-white">Barcode</a>
                                     <TabButton id="scanner" label="Scanner" activeTab={activeTab} setActiveTab={setActiveTab} />
                                     <TabButton id="calculator" label="Calculator" activeTab={activeTab} setActiveTab={setActiveTab} />
                                     {!isStaffLogin && <TabButton id="settings" label="Settings" activeTab={activeTab} setActiveTab={setActiveTab} />}
                                     {!isStaffLogin && <TabButton id="recycleBin" label={`Recycle Bin (${recycleBin.length})`} activeTab={activeTab} setActiveTab={setActiveTab} />}
                                 </div>
-                            </div>
-
-                            <div className="hidden xl:flex items-center gap-3">
-                                {installPrompt && (
-                                    <button onClick={handleInstallApp} className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm transition-colors flex items-center gap-2">
-                                        <Icons.Download className="h-4 w-4" />
-                                        Install App
-                                    </button>
-                                )}
-                                <button onClick={() => setIsAppLocked(true)} className="bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition-colors border border-slate-700 flex items-center gap-2">
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
-                                    Lock
-                                </button>
                             </div>
                         </div>
                     </nav>
@@ -3376,14 +3796,21 @@ const stringifyIfNeeded = (value) => {
                                 <div className="w-full lg:w-[55%] bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200 h-fit flex flex-col gap-8 no-print">
                                     <div className="flex justify-between items-center border-b border-slate-100 pb-4">
                                         <div><h2 className="text-2xl font-black text-slate-900 tracking-tight">Invoice Generator</h2></div>
-                                        <button onClick={handleNewBill} className="text-xs font-bold text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 px-4 py-2 rounded-xl transition-colors border border-slate-200 flex items-center gap-2">
-                                            <Icons.Refresh className="w-3.5 h-3.5" /> Clear Form
-                                        </button>
+                                        <div className="flex items-center gap-2">
+                                            {lastDraftSavedAt && (
+                                                <span className="hidden sm:inline text-[10px] font-bold text-emerald-600">
+                                                    Auto-saved {lastDraftSavedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                                </span>
+                                            )}
+                                            <button onClick={handleNewBill} className="text-xs font-bold text-slate-500 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 px-4 py-2 rounded-xl transition-colors border border-slate-200 flex items-center gap-2">
+                                                <Icons.Refresh className="w-3.5 h-3.5" /> Clear Form
+                                            </button>
+                                        </div>
                                     </div>
 
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                                         <ModernInput label="Invoice No." type="text" value={billInvoice} onChange={e=>setBillInvoice(e.target.value)} />
-                                        <ModernInput label="Date" type="date" value={billDate} onChange={e=>setBillDate(e.target.value)} />
+                                        <ModernInput label="Date" type="date" value={billDate} onChange={e=>{ setFollowCurrentDate(false); setBillDate(e.target.value); }} />
                                         <ModernInput label="Phone Number" type="text" value={billCustomerPhone} onChange={handlePhoneChange} placeholder="Enter Phone to Auto-Fill" className="md:col-span-1 border-slate-200 focus:border-indigo-500 font-mono" />
                                         <ModernInput label="Customer Name" type="text" value={billCustomerName} onChange={e=>setBillCustomerName(e.target.value)} placeholder="Walk-in Customer" className="md:col-span-2" />
                                         <ModernInput label="Customer Date of Birth" type="date" value={billCustomerDob} onChange={e=>setBillCustomerDob(e.target.value)} className="md:col-span-1" />
@@ -3665,13 +4092,96 @@ const stringifyIfNeeded = (value) => {
                         {/* ✨ -------------------- TAB: INVENTORY -------------------- */}
                         {activeTab === 'inventory' && (
                             <div className="w-full max-w-6xl mx-auto bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-200 relative">
+                                {isPurchaseModalOpen && (
+                                    ReactDOM.createPortal(<div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[400] flex items-center justify-center p-4 animate-fade-in" onClick={() => setIsPurchaseModalOpen(false)}>
+                                        <div className="bg-white rounded-[2rem] shadow-2xl p-6 md:p-8 w-full max-w-5xl max-h-[92vh] overflow-y-auto border border-slate-200" onClick={e => e.stopPropagation()}>
+                                            <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
+                                                <div>
+                                                    <h3 className="text-2xl font-black text-slate-900">Purchase Invoice</h3>
+                                                    <p className="text-xs font-semibold text-slate-500 mt-1">File the invoice and add received stock to inventory.</p>
+                                                </div>
+                                                <button onClick={() => setIsPurchaseModalOpen(false)} className="text-slate-400 hover:text-slate-600 text-3xl leading-none">&times;</button>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                                                <ModernInput label="Invoice Number *" value={purchaseForm.invoiceNo} onChange={e => setPurchaseForm(prev => ({ ...prev, invoiceNo: e.target.value }))} className="uppercase" />
+                                                <ModernInput label="Invoice Date" type="date" value={purchaseForm.date} onChange={e => setPurchaseForm(prev => ({ ...prev, date: e.target.value }))} />
+                                                <ModernInput label="Supplier Name *" value={purchaseForm.supplier} onChange={e => setPurchaseForm(prev => ({ ...prev, supplier: e.target.value }))} className="uppercase" />
+                                                <div>
+                                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 ml-1">Payment Mode</label>
+                                                    <select value={purchaseForm.paymentMode} onChange={e => setPurchaseForm(prev => ({ ...prev, paymentMode: e.target.value }))} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-800 shadow-sm">
+                                                        <option>Cash</option>
+                                                        <option>GPay</option>
+                                                        <option>Bank Transfer</option>
+                                                        <option>Credit / Pending</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+
+                                            <div className="rounded-2xl border border-slate-200 overflow-hidden mb-6">
+                                                <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                                                    <h4 className="text-sm font-black text-slate-800">Purchased Items</h4>
+                                                    <div className="flex items-center gap-3">
+                                                        <button onClick={() => {
+                                                            setReturnToPurchaseAfterSave(true);
+                                                            setIsPurchaseModalOpen(false);
+                                                            openInvModal();
+                                                        }} className="text-emerald-700 hover:text-emerald-900 text-xs font-bold flex items-center gap-1">
+                                                            <Icons.Plus className="w-3.5 h-3.5" /> New Product
+                                                        </button>
+                                                        <button onClick={addPurchaseLine} className="text-indigo-600 hover:text-indigo-800 text-xs font-bold flex items-center gap-1">
+                                                            <Icons.Plus className="w-3.5 h-3.5" /> Add Item
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div className="p-4 space-y-3">
+                                                    {purchaseForm.items.map((line, index) => (
+                                                        <div key={index} className="grid grid-cols-1 md:grid-cols-[minmax(220px,2fr)_120px_140px_40px] gap-3 items-end">
+                                                            <div>
+                                                                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5 ml-1">Product</label>
+                                                                <select value={line.inventoryItemId} onChange={e => updatePurchaseLine(index, 'inventoryItemId', e.target.value)} className="w-full p-3 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-slate-800">
+                                                                    <option value="">Select inventory item</option>
+                                                                    {inventory.map(item => <option key={item.id} value={item.id}>{item.name} - {item.sku}</option>)}
+                                                                </select>
+                                                            </div>
+                                                            <ModernInput label="Quantity" type="number" min="1" value={line.quantity} onChange={e => updatePurchaseLine(index, 'quantity', e.target.value)} />
+                                                            <ModernInput label="Cost / Unit" type="number" min="0" value={line.costPrice} onChange={e => updatePurchaseLine(index, 'costPrice', e.target.value)} />
+                                                            <button onClick={() => removePurchaseLine(index)} className="h-[46px] text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl border border-slate-200" title="Remove line">&times;</button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                                                <ModernInput label="Paid Amount" type="number" min="0" value={purchaseForm.paidAmount} onChange={e => setPurchaseForm(prev => ({ ...prev, paidAmount: e.target.value }))} />
+                                                <div className="md:col-span-2">
+                                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 ml-1">Notes</label>
+                                                    <input type="text" value={purchaseForm.notes} onChange={e => setPurchaseForm(prev => ({ ...prev, notes: e.target.value }))} placeholder="Optional invoice notes" className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 shadow-sm" />
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                                                <div>
+                                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 ml-1">Invoice Copy / Photo</label>
+                                                    <input type="file" accept="image/*" onChange={handlePurchaseImageUpload} className="block w-full text-xs text-slate-500 file:mr-3 file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-bold file:px-4 file:py-2 file:rounded-lg" />
+                                                </div>
+                                                {purchaseForm.image && <img src={purchaseForm.image} alt="Purchase invoice" className="h-28 w-full object-contain rounded-xl border border-slate-200 bg-slate-50" />}
+                                            </div>
+
+                                            <div className="flex gap-3 pt-5 border-t border-slate-100">
+                                                <button onClick={() => setIsPurchaseModalOpen(false)} className="flex-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold py-3.5 rounded-xl">Cancel</button>
+                                                <button onClick={savePurchaseInvoice} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 rounded-xl shadow-md">File Invoice & Add Stock</button>
+                                            </div>
+                                        </div>
+                                    </div>, document.body)
+                                )}
                                 
                                 {isInvModalOpen && (
-                                    ReactDOM.createPortal(<div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[400] flex items-center justify-center p-4 animate-fade-in" onClick={() => setIsInvModalOpen(false)}>
+                                    ReactDOM.createPortal(<div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[400] flex items-center justify-center p-4 animate-fade-in" onClick={closeInvModal}>
                                         <div className="bg-white rounded-[2rem] shadow-2xl p-8 transform transition-all w-full max-w-3xl max-h-[90vh] overflow-y-auto border border-slate-200" onClick={e => e.stopPropagation()}>
                                             <div className="flex justify-between items-center mb-8 border-b border-slate-100 pb-4">
                                                 <h3 className="text-2xl font-black text-slate-900">{invFormData.id ? 'Edit Product Details' : 'Add New Product'}</h3>
-                                                <button onClick={() => setIsInvModalOpen(false)} className="text-slate-400 hover:text-slate-600 text-3xl leading-none">&times;</button>
+                                                <button onClick={closeInvModal} className="text-slate-400 hover:text-slate-600 text-3xl leading-none">&times;</button>
                                             </div>
 
                                             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -3690,8 +4200,8 @@ const stringifyIfNeeded = (value) => {
                                                     <div className="w-full">
                                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 ml-1">SKU / Barcode</label>
                                                         <div className="flex gap-2">
-                                                            <input type="text" value={invFormData.sku} onChange={e=>setInvFormData({...invFormData, sku: e.target.value})} className="flex-1 p-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none text-sm font-mono text-slate-800" />
-                                                            <button onClick={() => setInvFormData({...invFormData, sku: Math.floor(100000 + Math.random() * 900000).toString()})} className="bg-slate-100 border border-slate-200 hover:bg-slate-200 text-slate-600 px-4 rounded-xl font-bold transition-colors" title="Generate New"><Icons.Refresh className="w-4 h-4" /></button>
+                                                            <input type="text" inputMode="numeric" value={invFormData.sku} onChange={e=>setInvFormData({...invFormData, sku: e.target.value.replace(/\D/g, '')})} className="flex-1 p-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none text-sm font-mono text-slate-800" />
+                                                            <button onClick={() => setInvFormData({...invFormData, sku: generateUniqueInventorySku(invFormData.id)})} className="bg-slate-100 border border-slate-200 hover:bg-slate-200 text-slate-600 px-4 rounded-xl font-bold transition-colors" title="Generate Unique SKU"><Icons.Refresh className="w-4 h-4" /></button>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -3726,11 +4236,15 @@ const stringifyIfNeeded = (value) => {
                                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 ml-1">HSN Code</label>
                                                         <input type="text" value={invFormData.hsn} onChange={e=>setInvFormData({...invFormData, hsn: e.target.value})} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none text-sm font-semibold text-slate-800" />
                                                     </div>
+                                                    <div>
+                                                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 ml-1">GST Rate (%)</label>
+                                                        <input type="number" min="0" max="100" step="0.01" value={invFormData.gstRate ?? 5} onChange={e=>setInvFormData({...invFormData, gstRate: e.target.value})} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none text-sm font-semibold text-slate-800" />
+                                                    </div>
                                                 </div>
                                             </div>
 
                                             <div className="mt-8 flex gap-4 pt-6 border-t border-slate-100">
-                                                <button onClick={() => setIsInvModalOpen(false)} className="flex-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold py-4 rounded-xl transition-colors">Cancel</button>
+                                                <button onClick={closeInvModal} className="flex-1 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold py-4 rounded-xl transition-colors">Cancel</button>
                                                 <button onClick={saveInventoryItem} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-4 rounded-xl transition-colors shadow-md">
                                                     {invFormData.id ? 'Save Changes' : 'Add to Inventory'}
                                                 </button>
@@ -3783,11 +4297,65 @@ const stringifyIfNeeded = (value) => {
                                             {invCategories.map(c => <option key={c} value={c}>{c}</option>)}
                                         </select>
                                     </div>
-                                    <button onClick={() => openInvModal()} className="w-full md:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2">
-                                        <Icons.Plus className="h-4 w-4" />
-                                        New Product
-                                    </button>
+                                    <div className="flex w-full md:w-auto gap-2">
+                                        <button onClick={openPurchaseModal} className="flex-1 md:flex-none bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-5 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2">
+                                            <Icons.Download className="h-4 w-4" />
+                                            Purchase Invoice
+                                        </button>
+                                        <button onClick={() => openInvModal()} className="flex-1 md:flex-none bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2">
+                                            <Icons.Plus className="h-4 w-4" />
+                                            New Product
+                                        </button>
+                                    </div>
                                 </div>
+
+                                {purchaseInvoices.length > 0 && (
+                                    <div className="mb-6 rounded-2xl border border-slate-200 overflow-hidden">
+                                        <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                                            <div>
+                                                <h3 className="text-sm font-black text-slate-800">Filed Purchase Invoices</h3>
+                                                <p className="text-xs text-slate-500 mt-0.5">Purchase records with inventory receipt details.</p>
+                                            </div>
+                                            <span className="text-xs font-bold text-slate-500">{purchaseInvoices.length} record(s)</span>
+                                        </div>
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full text-left">
+                                                <thead className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                                                    <tr>
+                                                        <th className="px-4 py-3">Invoice</th>
+                                                        <th className="px-4 py-3">Supplier</th>
+                                                        <th className="px-4 py-3 text-center">Items</th>
+                                                        <th className="px-4 py-3 text-right">Amount</th>
+                                                        <th className="px-4 py-3 text-right">Balance</th>
+                                                        <th className="px-4 py-3 text-center">Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {purchaseInvoices.slice(0, 8).map(invoice => (
+                                                        <tr key={invoice.id} className="text-sm">
+                                                            <td className="px-4 py-3">
+                                                                <div className="font-black text-slate-900">{invoice.invoiceNo}</div>
+                                                                <div className="text-xs text-slate-500">{invoice.date}</div>
+                                                            </td>
+                                                            <td className="px-4 py-3 font-semibold text-slate-700">{invoice.supplier}</td>
+                                                            <td className="px-4 py-3 text-center text-slate-600">{invoice.items.reduce((sum, item) => sum + Number(item.quantity), 0)} units</td>
+                                                            <td className="px-4 py-3 text-right font-bold text-slate-900">₹{Number(invoice.totalAmount).toLocaleString('en-IN')}</td>
+                                                            <td className="px-4 py-3 text-right font-bold text-amber-700">₹{Number(invoice.balanceAmount).toLocaleString('en-IN')}</td>
+                                                            <td className="px-4 py-3 text-center">
+                                                                <div className="flex justify-center items-center gap-1">
+                                                                    {invoice.image && <button onClick={() => { const win = window.open(); if (win) { win.document.write(`<img src="${invoice.image}" style="max-width:100%">`); win.document.title = `Purchase Invoice ${invoice.invoiceNo}`; } }} className="text-slate-400 hover:text-indigo-600 p-2 rounded-lg" title="View Invoice Copy"><Icons.Camera className="w-4 h-4" /></button>}
+                                                                    <button onClick={() => deletePurchaseInvoice(invoice)} className="text-slate-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg" title="Delete Invoice and Reverse Stock">
+                                                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" /></svg>
+                                                                    </button>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="overflow-x-auto border border-slate-200 rounded-2xl">
                                     <table className="w-full text-left border-collapse">
@@ -4142,6 +4710,105 @@ const stringifyIfNeeded = (value) => {
                                         <span className="text-xl font-black text-red-800">₹ {totalReportExpenses.toLocaleString('en-IN', {minimumFractionDigits:2})}</span>
                                     </div>
                                 </div>
+
+                                <section className="mb-8 rounded-2xl border border-violet-200 bg-violet-50/40 p-5 md:p-6 no-print">
+                                    <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                                        <div>
+                                            <h3 className="text-sm font-black uppercase tracking-wide text-slate-800">GST Filing Summary</h3>
+                                            <p className="mt-1 text-xs font-medium text-slate-500">HSN-wise outward sales for {gstMonthLabel}. Tax uses each product GST rate.</p>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                            <select value={gstMonth} onChange={e=>setGstMonth(e.target.value)} aria-label="GST filing month" className="rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-slate-800">
+                                                {gstAvailableMonths.map(month => {
+                                                    const [year, monthNumber] = month.split('-').map(Number);
+                                                    const label = year && monthNumber
+                                                        ? new Date(year, monthNumber - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+                                                        : month;
+                                                    return <option key={month} value={month}>{label}</option>;
+                                                })}
+                                            </select>
+                                            <button type="button" onClick={exportGstr1Csv} className="rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-violet-700 hover:bg-violet-100">
+                                                Export GSTR-1
+                                            </button>
+                                            <button type="button" onClick={exportGstr3bCsv} className="rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-violet-700 hover:bg-violet-100">
+                                                Export GSTR-3B
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                        <div className="rounded-xl bg-white p-4 border border-violet-100">
+                                            <div className="text-[10px] font-bold uppercase tracking-wider text-violet-500">Taxable Sales</div>
+                                            <div className="mt-1 text-lg font-black text-slate-900">₹{gstTotalTaxableValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                        </div>
+                                        <div className="rounded-xl bg-white p-4 border border-violet-100">
+                                            <div className="text-[10px] font-bold uppercase tracking-wider text-violet-500">Estimated GST</div>
+                                            <div className="mt-1 text-lg font-black text-slate-900">₹{gstTotalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                        </div>
+                                        <div className="rounded-xl bg-white p-4 border border-violet-100">
+                                            <div className="text-[10px] font-bold uppercase tracking-wider text-violet-500">Sold Quantity</div>
+                                            <div className="mt-1 text-lg font-black text-slate-900">{gstHsnSummary.reduce((total, entry) => total + entry.quantity, 0)} units</div>
+                                        </div>
+                                    </div>
+
+                                    {gstMonthlyOverview.length > 0 && (
+                                        <div className="mb-4 overflow-x-auto rounded-xl border border-violet-100 bg-white">
+                                            <table className="w-full text-left">
+                                                <thead className="border-b border-violet-100 bg-violet-50/70 text-[10px] uppercase tracking-wider text-violet-700">
+                                                    <tr>
+                                                        <th className="px-3 py-3">Month</th>
+                                                        <th className="px-3 py-3 text-right">Invoices</th>
+                                                        <th className="px-3 py-3 text-right">Qty Sold</th>
+                                                        <th className="px-3 py-3 text-right">Taxable Value</th>
+                                                        <th className="px-3 py-3 text-right">Estimated GST</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100 text-sm">
+                                                    {gstMonthlyOverview.map(entry => (
+                                                        <tr key={entry.month} className={entry.month === gstMonth ? 'bg-violet-50' : ''}>
+                                                            <td className="px-3 py-3 font-bold text-slate-800">{entry.label}</td>
+                                                            <td className="px-3 py-3 text-right">{entry.invoiceCount}</td>
+                                                            <td className="px-3 py-3 text-right">{entry.quantity}</td>
+                                                            <td className="px-3 py-3 text-right font-bold">₹{entry.taxableValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                                            <td className="px-3 py-3 text-right font-bold text-violet-700">₹{entry.gstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+
+                                    <div className="overflow-x-auto rounded-xl border border-violet-100 bg-white">
+                                        <table className="w-full text-left">
+                                            <thead className="border-b border-violet-100 bg-violet-50/70 text-[10px] uppercase tracking-wider text-violet-700">
+                                                <tr>
+                                                    <th className="px-3 py-3">HSN</th>
+                                                    <th className="px-3 py-3">Product(s)</th>
+                                                    <th className="px-3 py-3 text-center">GST</th>
+                                                    <th className="px-3 py-3 text-right">Qty Sold</th>
+                                                    <th className="px-3 py-3 text-right">Taxable Value</th>
+                                                    <th className="px-3 py-3 text-right">CGST</th>
+                                                    <th className="px-3 py-3 text-right">SGST</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100 text-sm">
+                                                {gstHsnSummary.length === 0 ? (
+                                                    <tr><td colSpan="7" className="px-4 py-6 text-center text-slate-400">No HSN sales found for this period.</td></tr>
+                                                ) : gstHsnSummary.map(entry => (
+                                                    <tr key={`${entry.hsn}-${entry.gstRate}`}>
+                                                        <td className="px-3 py-3 font-mono font-bold text-slate-800">{entry.hsn}</td>
+                                                        <td className="px-3 py-3 text-slate-600">{[...entry.productNames].join(', ') || '-'}</td>
+                                                        <td className="px-3 py-3 text-center font-bold text-violet-700">{entry.gstRate}%</td>
+                                                        <td className="px-3 py-3 text-right font-bold text-slate-800">{entry.quantity}</td>
+                                                        <td className="px-3 py-3 text-right font-bold text-slate-900">₹{entry.taxableValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                                        <td className="px-3 py-3 text-right text-slate-700">₹{entry.cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                                        <td className="px-3 py-3 text-right text-slate-700">₹{entry.sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </section>
 
                                 {reportType === 'monthly' && (
                                     <section className="mb-8 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5 md:p-6">
