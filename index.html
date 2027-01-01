@@ -2888,7 +2888,11 @@ const stringifyIfNeeded = (value) => {
                         const itemDiscountPercent = Math.min(100, Math.max(0, Number(line.discountPercent) || 0));
                         const inventoryItem = line.inventoryItemId
                             ? inventory.find(item => item.id === line.inventoryItemId)
-                            : null;
+                            : inventory.find(item =>
+                                String(item.sku || '').trim().toUpperCase() === String(line.inventorySku || '').trim().toUpperCase()
+                            );
+                        const hsn = String(line.hsn || inventoryItem?.hsn || '').trim().replace(/\s+/g, '');
+                        if (!/^\d+$/.test(hsn)) return;
                         const gstRate = Number(line.gstRate ?? inventoryItem?.gstRate ?? 5);
                         const safeGstRate = Number.isFinite(gstRate) ? Math.min(100, Math.max(0, gstRate)) : 5;
                         const lineValue = qty * originalRate *
@@ -2924,7 +2928,8 @@ const stringifyIfNeeded = (value) => {
                         : inventory.find(item =>
                             String(item.sku || '').trim().toUpperCase() === String(line.inventorySku || '').trim().toUpperCase()
                         );
-                    const hsn = String(line.hsn || inventoryItem?.hsn || 'UNMAPPED').trim() || 'UNMAPPED';
+                    const hsn = String(line.hsn || inventoryItem?.hsn || '').trim().replace(/\s+/g, '');
+                    if (!/^\d+$/.test(hsn)) return;
                     const gstRate = Number(line.gstRate ?? inventoryItem?.gstRate ?? 5);
                     const safeGstRate = Number.isFinite(gstRate) ? Math.min(100, Math.max(0, gstRate)) : 5;
                     const netLineValue = qty * originalRate *
