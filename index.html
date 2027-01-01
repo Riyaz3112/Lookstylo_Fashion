@@ -85,6 +85,38 @@
 
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
         .animate-fade-in { animation: fadeIn 0.3s ease-out forwards; }
+
+        .login-screen {
+            background:
+                linear-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+                radial-gradient(circle at 50% 20%, #17296a 0%, #101d3d 48%, #0a1328 100%);
+            background-size: 40px 40px, 40px 40px, auto;
+        }
+
+        .login-card {
+            background: rgba(10, 21, 45, 0.96);
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            box-shadow: 0 24px 70px rgba(2, 8, 23, 0.48);
+        }
+
+        .login-input {
+            height: 54px;
+            border: 1px solid #334155;
+            background: rgba(30, 41, 59, 0.72);
+            color: #f8fafc;
+            box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.45);
+        }
+
+        .login-input::placeholder {
+            color: #94a3b8;
+            opacity: 1;
+        }
+
+        .login-input:focus {
+            border-color: #6366f1;
+            box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+        }
         
         @keyframes blob {
             0% { transform: translate(0px, 0px) scale(1); }
@@ -457,17 +489,17 @@
             const [loginMode, setLoginMode] = useState('admin');
             const [authError, setAuthError] = useState('');
             
-            const credentialMigrationKey = 'lookstylo_auth_migration_v2';
+            const credentialMigrationKey = 'lookstylo_auth_migration_v3';
             let savedAuth = parseStorageJson(localStorage.getItem('lookstylo_auth'), null);
             if (localStorage.getItem(credentialMigrationKey) !== 'complete') {
-                localStorage.setItem('lookstylo_auth', JSON.stringify({ id: 'Riyaz', pass: '1276' }));
+                localStorage.setItem('lookstylo_auth', JSON.stringify({ id: 'admin', pass: 'admin123' }));
                 localStorage.setItem(credentialMigrationKey, 'complete');
-                savedAuth = { id: 'Riyaz', pass: '1276' };
+                savedAuth = { id: 'admin', pass: 'admin123' };
             }
             const appAuth = (
                 typeof savedAuth?.id === 'string' &&
                 typeof savedAuth?.pass === 'string'
-            ) ? savedAuth : { id: 'Riyaz', pass: '1276' };
+            ) ? savedAuth : { id: 'admin', pass: 'admin123' };
             const [newAuthId, setNewAuthId] = useState(appAuth.id);
             const [newAuthPass, setNewAuthPass] = useState(appAuth.pass);
             const [newStaffCode, setNewStaffCode] = useState(localStorage.getItem('lookstylo_staff_code') || 'staff');
@@ -3453,52 +3485,43 @@ const stringifyIfNeeded = (value) => {
             // ✨ RENDER LOGIN SCREEN IF LOCKED
             if (isAppLocked) {
                 return (
-                    <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 relative overflow-hidden font-sans">
-                        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                            <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-indigo-600 rounded-full mix-blend-multiply filter blur-[120px] opacity-40 animate-blob"></div>
-                            <div className="absolute top-[20%] right-[-10%] w-96 h-96 bg-purple-600 rounded-full mix-blend-multiply filter blur-[120px] opacity-40 animate-blob animation-delay-2000"></div>
-                            <div className="absolute bottom-[-20%] left-[20%] w-96 h-96 bg-blue-600 rounded-full mix-blend-multiply filter blur-[120px] opacity-40 animate-blob animation-delay-4000"></div>
-                        </div>
-                        
-                        <div className="bg-slate-900/50 backdrop-blur-2xl border border-white/10 p-10 rounded-[2rem] shadow-2xl w-full max-w-md z-10 flex flex-col items-center animate-fade-in">
-                            <div className="w-20 h-20 bg-white rounded-2xl flex items-center justify-center shadow-lg mb-6 p-2 ring-1 ring-white/20">
-                                {logoUrl ? <img src={logoUrl} alt="Logo" className="w-full h-full object-contain" /> : <StoreLogo className="w-10 h-10 text-slate-900" />}
-                            </div>
-                            <h2 className="text-2xl font-black text-white tracking-widest mb-2 text-center uppercase">LOOKSTYLO FASHION</h2>
-                            <p className="text-slate-400 text-sm font-medium mb-8 text-center">Authenticate to access the terminal</p>
+                    <div className="login-screen min-h-screen flex items-start justify-center px-5 relative overflow-hidden font-sans">
+                        <div className="login-card p-8 pb-8 w-full max-w-[428px] min-h-[704px] rounded-b-[20px] z-10 flex flex-col items-center animate-fade-in">
+                            <h2 className="text-[22px] leading-tight font-black text-white tracking-[0.08em] mb-2 text-center uppercase">LOOKSTYLO FASHION</h2>
+                            <p className="text-slate-400 text-[13px] leading-tight font-medium mb-8 text-center">Authenticate to access the terminal</p>
 
                             <div className="flex gap-2 mb-6 w-full">
-                                <button type="button" onClick={() => { setLoginMode('admin'); setAuthError(''); }} className={`flex-1 py-3 rounded-xl text-sm font-bold uppercase tracking-wide transition-all ${loginMode === 'admin' ? 'bg-indigo-600 text-white shadow-lg' : 'bg-slate-800/70 text-slate-300 border border-slate-700'}`}>
+                                <button type="button" onClick={() => { setLoginMode('admin'); setAuthError(''); }} className={`flex-1 h-[44px] rounded-xl text-[13px] font-black uppercase tracking-wide transition-all ${loginMode === 'admin' ? 'bg-indigo-600 text-white shadow-[0_8px_18px_rgba(79,70,229,0.35)]' : 'bg-slate-800/80 text-slate-300 border border-slate-700'}`}>
                                     Admin Login
                                 </button>
-                                <button type="button" onClick={() => { setLoginMode('staff'); setAuthError(''); }} className={`flex-1 py-3 rounded-xl text-sm font-bold uppercase tracking-wide transition-all ${loginMode === 'staff' ? 'bg-amber-600 text-white shadow-lg' : 'bg-slate-800/70 text-slate-300 border border-slate-700'}`}>
+                                <button type="button" onClick={() => { setLoginMode('staff'); setAuthError(''); }} className={`flex-1 h-[44px] rounded-xl text-[13px] font-black uppercase tracking-wide transition-all ${loginMode === 'staff' ? 'bg-indigo-600 text-white shadow-[0_8px_18px_rgba(79,70,229,0.35)]' : 'bg-slate-800/80 text-slate-300 border border-slate-700'}`}>
                                     Staff Login
                                 </button>
                             </div>
 
-                            <form onSubmit={handleLogin} className="w-full space-y-5">
+                            <form onSubmit={handleLogin} className="w-full">
                                 {loginMode === 'admin' ? (
                                     <>
-                                        <div>
-                                            <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-2 ml-1">User ID</label>
-                                            <input type="text" value={loginId} onChange={e=>setLoginId(e.target.value)} className="w-full p-4 bg-slate-800/50 border border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all text-white font-medium placeholder-slate-500 shadow-inner" placeholder="Enter User ID" />
+                                        <div className="mb-6">
+                                            <label className="block text-[11px] leading-none font-bold text-slate-400 uppercase tracking-[0.14em] mb-3 ml-1">User ID</label>
+                                            <input type="text" value={loginId} onChange={e=>setLoginId(e.target.value)} className="login-input w-full px-4 rounded-xl outline-none transition-all text-[15px] font-semibold" placeholder="Enter User ID" />
                                         </div>
                                         <div>
-                                            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 ml-1">Password</label>
-                                            <input type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)} className="w-full p-4 bg-slate-800/50 border border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all text-white font-medium placeholder-slate-500 shadow-inner" placeholder="••••••••" />
+                                            <label className="block text-[11px] leading-none font-bold text-slate-400 uppercase tracking-[0.14em] mb-3 ml-1">Password</label>
+                                            <input type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)} className="login-input w-full px-4 rounded-xl outline-none transition-all text-[15px] font-semibold" placeholder="••••••••" />
                                         </div>
                                     </>
                                 ) : (
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-2 ml-1">Staff Code</label>
-                                        <input type="password" value={staffCode} onChange={e=>setStaffCode(e.target.value)} className="w-full p-4 bg-slate-800/50 border border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all text-white font-medium placeholder-slate-500 shadow-inner" placeholder="Enter Staff Code" />
+                                        <label className="block text-[11px] leading-none font-bold text-slate-400 uppercase tracking-[0.14em] mb-3 ml-1">Staff Code</label>
+                                        <input type="password" value={staffCode} onChange={e=>setStaffCode(e.target.value)} className="login-input w-full px-4 rounded-xl outline-none transition-all text-[15px] font-semibold" placeholder="Enter Staff Code" />
                                     </div>
                                 )}
                                 
-                                {authError && <p className="text-red-400 text-xs font-bold text-center bg-red-900/20 py-3 rounded-xl border border-red-500/20">{authError}</p>}
+                                {authError && <p className="text-red-400 text-[12px] font-bold text-center bg-red-950/70 py-3 mt-5 rounded-xl border border-red-700/40">{authError}</p>}
                                 
-                                <button type="submit" className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-4 rounded-xl shadow-[0_0_20px_rgba(79,70,229,0.3)] transition-all transform hover:-translate-y-0.5 flex justify-center items-center gap-2 mt-4 text-sm tracking-wide">
-                                    <Icons.CheckCircle className="w-5 h-5" />
+                                <button type="submit" className="w-full h-[56px] bg-[#5a55df] hover:bg-[#6863ea] text-white font-black rounded-xl shadow-[0_10px_22px_rgba(79,70,229,0.28)] transition-all mt-6 flex justify-center items-center gap-2 text-[14px] tracking-wide">
+                                    <Icons.CheckCircle className="w-[19px] h-[19px]" />
                                     {loginMode === 'admin' ? 'SECURE LOGIN' : 'STAFF LOGIN'}
                                 </button>
                             </form>
